@@ -24,6 +24,29 @@ public sealed class ClientProfileService(AgFocusedDbContext dbContext)
             : ToDto(profile);
     }
 
+    public async Task<IReadOnlyDictionary<string, ClientProfileDto>> GetManyAsync(
+        IReadOnlyCollection<string> clientNames,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(clientNames);
+        var names = clientNames.Distinct(StringComparer.Ordinal).ToArray();
+        if (names.Length == 0)
+        {
+            return new Dictionary<string, ClientProfileDto>(StringComparer.Ordinal);
+        }
+
+        var profiles = await dbContext.ClientProfiles
+            .AsNoTracking()
+            .Where(profile => names.Contains(profile.ClientName))
+            .ToDictionaryAsync(profile => profile.ClientName, cancellationToken);
+        return names.ToDictionary(
+            name => name,
+            name => profiles.TryGetValue(name, out var profile)
+                ? ToDto(profile)
+                : new ClientProfileDto([], []),
+            StringComparer.Ordinal);
+    }
+
     public async Task<ClientProfileDto> SaveAsync(
         ClientProfileUpdateDto request,
         CancellationToken cancellationToken = default)

@@ -72,6 +72,12 @@ Odpowiedź `GET /api/status` ma postać `{"session": null}`, gdy nie ma bieżąc
 
 Statusy sesji są serializowane jako małe litery: `starting`, `active`, `restoring`, `completed`, `cancelled` lub `failed`.
 
+### Logowanie i endpointy
+
+`POST /api/auth/setup` ustawia hasło administratora tylko raz. Hasło musi mieć 12–256 znaków i jest przechowywane jako hash przez ASP.NET Core `PasswordHasher`. `POST /api/auth/login` ustawia cookie `HttpOnly`, `SameSite=Lax` z 12-godzinnym czasem życia; w development `Secure` odpowiada schematowi żądania, a poza development jest zawsze włączone. Logowanie ma limit 5 prób na minutę na adres IP. `POST /api/auth/logout` unieważnia cookie.
+
+Pozostałe endpointy wymagają uwierzytelnienia cookie: `GET/PUT /api/settings`, `POST /api/adguard/test`, `GET /api/clients`, `PUT /api/clients/{name}/profile`, `GET /api/status`, `POST /api/focus/start`, `POST /api/focus/stop-request`, `POST /api/focus/stop-cancel` i `POST /api/focus/stop-confirm`. Odpowiedzi błędów używają `ProblemDetails`; przedwczesny `stop-confirm` zwraca `409` wraz z `confirmAvailableAt`. Zmiana ustawień i profili jest odrzucana, gdy istnieje sesja w toku.
+
 ### Konfiguracja AdGuard Home podczas developmentu
 
 Ustawienia AdGuard Home są przechowywane w SQLite. Hasło jest szyfrowane przez ASP.NET Core Data Protection przed zapisem i nigdy nie trafia do publicznego DTO; DTO zwraca jedynie informację, czy hasło jest skonfigurowane. Przy aktualizacji `null` zachowuje dotychczasowe hasło, a pusty tekst je usuwa. URL wskazuje bazowy adres AdGuard Home, np. `http://adguard.local:3000` — bez końcówki `/control`. Używaj HTTPS albo zaufanej sieci/VPN, ponieważ uwierzytelnienie API AdGuarda korzysta z HTTP Basic.
