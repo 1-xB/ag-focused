@@ -107,7 +107,7 @@ public sealed class AdGuardClient(
             HttpMethod.Post,
             "control/filtering/set_rules",
             cancellationToken);
-        request.Content = JsonContent.Create(new SetRulesRequest(rules));
+        request.Content = CreateJsonContent(new SetRulesRequest(rules));
         using var response = await SendAsync(
             request,
             "POST /control/filtering/set_rules",
@@ -129,7 +129,7 @@ public sealed class AdGuardClient(
             HttpMethod.Post,
             "control/clients/update",
             cancellationToken);
-        request.Content = JsonContent.Create(new ClientUpdateRequest(clientName, clientData));
+        request.Content = CreateJsonContent(new ClientUpdateRequest(clientName, clientData));
         using var response = await SendAsync(
             request,
             "POST /control/clients/update",
@@ -232,6 +232,13 @@ public sealed class AdGuardClient(
             Encoding.UTF8.GetBytes($"{settings.Username}:{settings.Password}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", credentials);
         return request;
+    }
+
+    private static JsonContent CreateJsonContent<T>(T value)
+    {
+        var content = JsonContent.Create(value);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        return content;
     }
 
     private static AdGuardClientInfo ParseClient(JsonElement client)

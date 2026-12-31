@@ -19,6 +19,31 @@ import './App.css'
 type Screen = 'checking' | 'setup' | 'login' | 'offline' | 'app'
 type DurationChoice = '25' | '60' | '120' | 'custom'
 
+const selectedClientsStorageKey = 'ag-focused.selected-clients'
+
+function readSelectedClientNames() {
+  try {
+    const stored = window.localStorage.getItem(selectedClientsStorageKey)
+    if (stored === null) return new Set<string>()
+
+    const names: unknown = JSON.parse(stored)
+    if (Array.isArray(names) && names.every((name) => typeof name === 'string')) {
+      return new Set(names)
+    }
+
+    console.warn('Stored selected-client preference has an invalid format.')
+  } catch (error) {
+    console.warn('Could not read selected-client preference.', error)
+  }
+
+  return new Set<string>()
+}
+
+function retainKnownClientNames(names: Set<string>, clients: Client[]) {
+  const knownNames = new Set(clients.map((client) => client.name))
+  return new Set([...names].filter((name) => knownNames.has(name)))
+}
+
 function formatClock(milliseconds: number) {
   const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000))
   const hours = Math.floor(totalSeconds / 3600)
@@ -55,7 +80,7 @@ function App() {
   const [clients, setClients] = useState<Client[]>([])
   const [lastSynchronizedAt, setLastSynchronizedAt] = useState<string | null>(null)
   const [session, setSession] = useState<FocusSession | null>(null)
-  const [selectedNames, setSelectedNames] = useState<Set<string>>(new Set())
+  const [selectedNames, setSelectedNames] = useState<Set<string>>(readSelectedClientNames)
   const [durationChoice, setDurationChoice] = useState<DurationChoice>('25')
   const [customMinutes, setCustomMinutes] = useState('45')
   const [now, setNow] = useState(0)
@@ -77,6 +102,9 @@ function App() {
     ])
     if (clientResult.status === 'fulfilled') {
       setClients(clientResult.value.clients)
+      setSelectedNames((previous) =>
+        retainKnownClientNames(previous, clientResult.value.clients),
+      )
       setLastSynchronizedAt(clientResult.value.lastSynchronizedAt)
       setClientError(null)
     } else {
@@ -123,6 +151,17 @@ function App() {
     const clock = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(clock)
   }, [])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        selectedClientsStorageKey,
+        JSON.stringify([...selectedNames]),
+      )
+    } catch (error) {
+      console.warn('Could not save selected-client preference.', error)
+    }
+  }, [selectedNames])
 
   useEffect(() => {
     if (screen !== 'app') return
@@ -180,9 +219,7 @@ function App() {
       const result = await clientsApi.list()
       setClients(result.clients)
       setLastSynchronizedAt(result.lastSynchronizedAt)
-      setSelectedNames((previous) => new Set(
-        [...previous].filter((name) => result.clients.some((client) => client.name === name)),
-      ))
+      setSelectedNames((previous) => retainKnownClientNames(previous, result.clients))
     } catch (error) {
       setClientError(errorMessage(error))
     } finally {
@@ -214,7 +251,6 @@ function App() {
       )
       setSession(started.session)
       setNow(Date.now())
-      setSelectedNames(new Set())
     } catch (error) {
       setGlobalError(errorMessage(error))
     } finally {
@@ -254,6 +290,7 @@ function App() {
   async function saveSettings(update: SettingsUpdate) {
     const saved = await settingsApi.save(update)
     setSettings(saved)
+    return saved
   }
 
   async function saveProfile(

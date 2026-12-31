@@ -724,6 +724,29 @@
   font-weight: 750;
 }
 
+.settings-title-actions,
+.settings-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-summary {
+  display: grid;
+  gap: 11px;
+}
+
+.settings-summary > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.settings-summary .inline-hint {
+  margin: -4px 0 0;
+}
+
 .settings-form fieldset {
   display: grid;
   gap: 12px;

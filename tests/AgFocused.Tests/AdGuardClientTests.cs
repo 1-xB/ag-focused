@@ -128,6 +128,7 @@ public sealed class AdGuardClientTests
             Assert.Equal(
                 new Uri("http://adguard.local:3000/control/filtering/set_rules"),
                 request.RequestUri);
+            Assert.Equal("application/json", request.Content?.Headers.ContentType?.ToString());
             using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
             Assert.Equal(
                 ["||example.org^", "! ag-focused start", "! ag-focused end"],
@@ -154,6 +155,7 @@ public sealed class AdGuardClientTests
             Assert.Equal(
                 new Uri("http://adguard.local:3000/control/clients/update"),
                 request.RequestUri);
+            Assert.Equal("application/json", request.Content?.Headers.ContentType?.ToString());
             using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
             Assert.Equal("Laptop", body.RootElement.GetProperty("name").GetString());
             var data = body.RootElement.GetProperty("data");

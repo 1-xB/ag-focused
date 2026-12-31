@@ -86,6 +86,8 @@ Statusy sesji są serializowane jako małe litery: `starting`, `active`, `restor
 
 Pozostałe endpointy wymagają uwierzytelnienia cookie: `GET/PUT /api/settings`, `POST /api/adguard/test`, `GET /api/clients`, `PUT /api/clients/{name}/profile`, `GET /api/status`, `POST /api/focus/start`, `POST /api/focus/stop-request`, `POST /api/focus/stop-cancel` i `POST /api/focus/stop-confirm`. Odpowiedzi błędów używają `ProblemDetails`; przedwczesny `stop-confirm` zwraca `409` wraz z `confirmAvailableAt`. Zmiana ustawień i profili jest odrzucana, gdy istnieje sesja w toku.
 
+Po zapisaniu konfiguracji AdGuard Home formularz jest zwinięty; można go otworzyć przyciskiem „Edytuj” albo osobno sprawdzić połączenie. Hasło pozostaje zapisane po stronie serwera i nie trzeba wpisywać go ponownie. Zaznaczone urządzenia są zapamiętywane lokalnie w danej przeglądarce.
+
 ### Konfiguracja AdGuard Home podczas developmentu
 
 Ustawienia AdGuard Home są przechowywane w SQLite. Hasło jest szyfrowane przez ASP.NET Core Data Protection przed zapisem i nigdy nie trafia do publicznego DTO; DTO zwraca jedynie informację, czy hasło jest skonfigurowane. Przy aktualizacji `null` zachowuje dotychczasowe hasło, a pusty tekst je usuwa. URL wskazuje bazowy adres AdGuard Home, np. `http://adguard.local:3000` — bez końcówki `/control`. Używaj HTTPS albo zaufanej sieci/VPN, ponieważ uwierzytelnienie API AdGuarda korzysta z HTTP Basic.
