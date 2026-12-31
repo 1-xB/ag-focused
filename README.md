@@ -29,7 +29,15 @@ dotnet test ag-focused.sln
 dotnet run --project src/AgFocused.Api
 ```
 
-Po uruchomieniu API endpoint kontrolny jest dostępny pod `http://localhost:5163/api/health` i zwraca `{"status":"ok"}`.
+API jest dostępne pod `http://localhost:5163`; endpoint kontrolny `/api/health` zwraca `{"status":"ok"}`. Panel developerski uruchom w drugim terminalu:
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+Vite przekazuje żądania `/api` do `http://localhost:5163`. Inny adres backendu można podać przez `AG_FOCUSED_API_URL`.
 
 ## Kontrakty API
 
@@ -51,7 +59,7 @@ Odpowiedź `GET /api/clients` ma postać:
 }
 ```
 
-`profile` jest zawsze obecny; nowy klient ma puste listy `services` i `customDomains`. `lastSynchronizedAt` jest `null`, jeśli lista klientów nie była jeszcze synchronizowana.
+`profile` jest zawsze obecny; nowy klient ma puste listy `services` i `customDomains`. Lista klientów jest pobierana na żywo, a `lastSynchronizedAt` podaje czas udanej odpowiedzi i nie jest osobno zapisywany w bazie.
 
 Odpowiedź `GET /api/status` ma postać `{"session": null}`, gdy nie ma bieżącej sesji. W przeciwnym razie `session` zawiera identyfikator, status, czasy UTC, klientów oraz pola żądania przerwania:
 
@@ -74,7 +82,7 @@ Statusy sesji są serializowane jako małe litery: `starting`, `active`, `restor
 
 ### Logowanie i endpointy
 
-`POST /api/auth/setup` ustawia hasło administratora tylko raz. Hasło musi mieć 12–256 znaków i jest przechowywane jako hash przez ASP.NET Core `PasswordHasher`. `POST /api/auth/login` ustawia cookie `HttpOnly`, `SameSite=Lax` z 12-godzinnym czasem życia; w development `Secure` odpowiada schematowi żądania, a poza development jest zawsze włączone. Logowanie ma limit 5 prób na minutę na adres IP. `POST /api/auth/logout` unieważnia cookie.
+`GET /api/auth/status` informuje, czy wymagane jest pierwsze ustawienie hasła. `POST /api/auth/setup` ustawia hasło administratora tylko raz. Hasło musi mieć 12–256 znaków i jest przechowywane jako hash przez ASP.NET Core `PasswordHasher`. `POST /api/auth/login` ustawia cookie `HttpOnly`, `SameSite=Lax` z 12-godzinnym czasem życia; `Secure` odpowiada schematowi żądania. Za reverse proxy zaufany adres i `X-Forwarded-Proto` konfiguruje `ForwardedHeaders__KnownProxies__0`. Logowanie ma limit 5 prób na minutę na adres IP. `POST /api/auth/logout` unieważnia cookie.
 
 Pozostałe endpointy wymagają uwierzytelnienia cookie: `GET/PUT /api/settings`, `POST /api/adguard/test`, `GET /api/clients`, `PUT /api/clients/{name}/profile`, `GET /api/status`, `POST /api/focus/start`, `POST /api/focus/stop-request`, `POST /api/focus/stop-cancel` i `POST /api/focus/stop-confirm`. Odpowiedzi błędów używają `ProblemDetails`; przedwczesny `stop-confirm` zwraca `409` wraz z `confirmAvailableAt`. Zmiana ustawień i profili jest odrzucana, gdy istnieje sesja w toku.
 
@@ -105,3 +113,20 @@ Reguły domen są dopisywane między `! ag-focused start` i `! ag-focused end`. 
 `FocusSessionLifecycleService` przyjmuje dodatni czas trwania, wylicza czasy UTC i uruchamia plan z aktualnym snapshotem. Jednoczesny start jest blokowany w aplikacji oraz przez unikalny slot w SQLite, zwalniany dopiero po przejściu do statusu końcowego. Dozwolone przejścia statusów są walidowane.
 
 `FocusSessionRecoveryWorker` sprawdza zapisane sesje co sekundę. Po restarcie wycofuje niedokończone `starting`, pozostawia przyszłe `active` i przywraca wygasłe `active` oraz `restoring`. Błędy przywracania są logowane i ponawiane po 5, 10, 20, 40, 80, 160, a następnie co najwyżej 300 sekund; sesja pozostaje w `restoring` aż do powodzenia.
+
+### Docker
+
+Domyślne Compose publikuje panel tylko na `127.0.0.1:8080`. Zbuduj i uruchom:
+
+```sh
+cp .env.example .env
+docker compose up --build -d
+```
+
+Wolumen `ag-focused-data` przechowuje SQLite, a osobny `ag-focused-data-protection` klucze szyfrujące. Po pierwszym uruchomieniu ustaw hasło administratora w panelu. Dostęp z innych urządzeń konfiguruj wyłącznie przez VPN albo reverse proxy HTTPS. Za reverse proxy dodaj jego zaufany adres IP przez `ForwardedHeaders__KnownProxies__0`, aby aplikacja poprawnie rozpoznawała HTTPS i wystawiała bezpieczne cookie.
+
+### Weryfikacja checklisty 0.1
+
+Automatyczne testy pokrywają: odrzucenie przedwczesnego `stop-confirm`, zachowanie ręcznych zmian i globalnych blokad na atrapach AdGuarda, błędy startu/przywracania oraz odzyskiwanie sesji przed i po `ends_at`. Pełny zestaw uruchomisz przez `dotnet test ag-focused.sln`.
+
+Testy wymagające prawdziwej sieci i własnego AdGuard Home pozostają do wykonania przed wdrożeniem: restart rzeczywistego kontenera przed i po `ends_at`, przerwa w dostępności prawdziwego AdGuarda oraz potwierdzenie, że urządzenia domowników nie zmieniają zachowania. Nie są oznaczone jako zaliczone przez testy atrap.

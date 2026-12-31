@@ -12,6 +12,12 @@ public static class AuthEndpoints
     {
         var group = endpoints.MapGroup("/api/auth");
 
+        group.MapGet("/status", async (
+            AdminAuthenticationService authService,
+            CancellationToken cancellationToken) =>
+            Results.Ok(new AdminAuthStatusDto(
+                SetupRequired: !await authService.IsConfiguredAsync(cancellationToken))));
+
         group.MapPost("/setup", async (
             AdminPasswordRequest request,
             AdminAuthenticationService authService,

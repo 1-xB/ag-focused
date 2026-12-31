@@ -31,10 +31,16 @@ public sealed class ApiTests
 
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await client.GetAsync("/api/settings")).StatusCode);
+        Assert.True(JsonNode.Parse(
+            await (await client.GetAsync("/api/auth/status")).Content.ReadAsStringAsync())!
+            ["setupRequired"]!.GetValue<bool>());
         Assert.Equal(HttpStatusCode.NoContent,
             (await client.PostAsJsonAsync(
                 "/api/auth/setup",
                 new AdminPasswordRequest(AdminPassword))).StatusCode);
+        Assert.False(JsonNode.Parse(
+            await (await client.GetAsync("/api/auth/status")).Content.ReadAsStringAsync())!
+            ["setupRequired"]!.GetValue<bool>());
         Assert.Equal(HttpStatusCode.Conflict,
             (await client.PostAsJsonAsync(
                 "/api/auth/setup",
