@@ -241,6 +241,202 @@ public sealed class FocusMutationTests
         Assert.Equal(["existing"], (await adGuard.GetClientsAsync()).Single().BlockedServices);
     }
 
+    [Fact]
+    public async Task LifecycleValidatesDurationAndAllowsOnlyOneActiveSession()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var adGuard = new FakeAdGuardClient(
+            [CreateClient("Laptop", ["192.168.1.11"], false, [])],
+            []);
+        var clock = new ManualTimeProvider(
+            new DateTimeOffset(2026, 12, 31, 16, 0, 0, TimeSpan.Zero));
+        var mutationService = new FocusSessionMutationService(database.Context, adGuard);
+        var lifecycle = new FocusSessionLifecycleService(
+            database.Context,
+            new FocusMutationPlanner(adGuard),
+            mutationService,
+            new FocusSessionOperationGate(),
+            clock);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            lifecycle.StartAsync(
+                TimeSpan.Zero,
+                [new FocusClientSelection("Laptop", ["youtube"], [])]));
+        var plan = await lifecycle.StartAsync(
+            TimeSpan.FromMinutes(25),
+            [new FocusClientSelection("Laptop", ["youtube"], [])]);
+
+        Assert.Equal(clock.GetUtcNow(), plan.StartedAt);
+        Assert.Equal(clock.GetUtcNow().AddMinutes(25), plan.EndsAt);
+        Assert.Equal("active", (await database.Context.Sessions.SingleAsync()).Status);
+        await using (var concurrentContext = database.CreateContext())
+        {
+            concurrentContext.Sessions.Add(new AgFocused.Api.Data.Entities.FocusSession
+            {
+                Id = Guid.NewGuid(),
+                StartedAt = clock.GetUtcNow(),
+                EndsAt = clock.GetUtcNow().AddMinutes(25),
+                ActiveSlot = 1
+            });
+            await Assert.ThrowsAsync<DbUpdateException>(
+                () => concurrentContext.SaveChangesAsync());
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            lifecycle.StartAsync(
+                TimeSpan.FromMinutes(25),
+                [new FocusClientSelection("Laptop", ["reddit"], [])]));
+        Assert.Single(await database.Context.Sessions.ToArrayAsync());
+    }
+
+    [Fact]
+    public void SessionStateMachineRejectsIllegalTransitionsAndReleasesActiveSlotAtCompletion()
+    {
+        var session = new AgFocused.Api.Data.Entities.FocusSession
+        {
+            Status = "active",
+            ActiveSlot = 1
+        };
+
+        FocusSessionStatusTransitions.Transition(
+            session,
+            AgFocused.Api.Contracts.FocusSessionState.Restoring);
+        Assert.Equal("restoring", session.Status);
+        Assert.Equal(1, session.ActiveSlot);
+
+        FocusSessionStatusTransitions.Transition(
+            session,
+            AgFocused.Api.Contracts.FocusSessionState.Completed);
+        Assert.Equal("completed", session.Status);
+        Assert.Null(session.ActiveSlot);
+        Assert.Throws<InvalidOperationException>(() =>
+            FocusSessionStatusTransitions.Transition(
+                session,
+                AgFocused.Api.Contracts.FocusSessionState.Active));
+    }
+
+    [Fact]
+    public async Task RecoveryKeepsFutureSessionAndRestoresItAfterItsEndTime()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var adGuard = new FakeAdGuardClient(
+            [CreateClient("Laptop", ["192.168.1.11"], false, ["existing"])],
+            []);
+        var clock = new ManualTimeProvider(
+            new DateTimeOffset(2026, 12, 31, 16, 0, 0, TimeSpan.Zero));
+        var lifecycle = new FocusSessionLifecycleService(
+            database.Context,
+            new FocusMutationPlanner(adGuard),
+            new FocusSessionMutationService(database.Context, adGuard),
+            new FocusSessionOperationGate(),
+            clock);
+        var plan = await lifecycle.StartAsync(
+            TimeSpan.FromMinutes(25),
+            [new FocusClientSelection("Laptop", ["youtube"], [])]);
+
+        await using (var restartedContext = database.CreateContext())
+        {
+            var recovery = new FocusSessionRecoveryService(
+                restartedContext,
+                new FocusSessionMutationService(restartedContext, adGuard),
+                new FocusSessionOperationGate(),
+                clock);
+
+            Assert.Equal(0, await recovery.RecoverAsync());
+            Assert.Equal("active", (await restartedContext.Sessions.SingleAsync()).Status);
+
+            clock.Advance(TimeSpan.FromMinutes(25));
+            Assert.Equal(1, await recovery.RecoverAsync());
+            var recoveredSession = await restartedContext.Sessions.SingleAsync();
+            Assert.Equal("completed", recoveredSession.Status);
+            Assert.Equal("timer", recoveredSession.EndReason);
+        }
+
+        Assert.Equal(
+            ["existing"],
+            (await adGuard.GetClientsAsync()).Single().BlockedServices);
+    }
+
+    [Fact]
+    public async Task RecoveryRollsBackStartingSessionAfterRestart()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var adGuard = new FakeAdGuardClient(
+            [CreateClient("Laptop", ["192.168.1.11"], false, ["existing"])],
+            []);
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        var lifecycle = new FocusSessionLifecycleService(
+            database.Context,
+            new FocusMutationPlanner(adGuard),
+            new FocusSessionMutationService(database.Context, adGuard),
+            new FocusSessionOperationGate(),
+            clock);
+        await lifecycle.StartAsync(
+            TimeSpan.FromMinutes(25),
+            [new FocusClientSelection("Laptop", ["youtube"], [])]);
+        var interruptedSession = await database.Context.Sessions.SingleAsync();
+        interruptedSession.Status = "starting";
+        await database.Context.SaveChangesAsync();
+
+        await using var restartedContext = database.CreateContext();
+        var recovery = new FocusSessionRecoveryService(
+            restartedContext,
+            new FocusSessionMutationService(restartedContext, adGuard),
+            new FocusSessionOperationGate(),
+            clock);
+
+        Assert.Equal(1, await recovery.RecoverAsync());
+        Assert.Equal("failed", (await restartedContext.Sessions.SingleAsync()).Status);
+        Assert.Equal(
+            ["existing"],
+            (await adGuard.GetClientsAsync()).Single().BlockedServices);
+    }
+
+    [Fact]
+    public async Task RecoveryRetriesRestoringSessionAfterRestartWhenAdGuardWasUnavailable()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var adGuard = new FakeAdGuardClient(
+            [CreateClient("Laptop", ["192.168.1.11"], false, ["existing"])],
+            []);
+        var clock = new ManualTimeProvider(
+            new DateTimeOffset(2026, 12, 31, 16, 0, 0, TimeSpan.Zero));
+        var lifecycle = new FocusSessionLifecycleService(
+            database.Context,
+            new FocusMutationPlanner(adGuard),
+            new FocusSessionMutationService(database.Context, adGuard),
+            new FocusSessionOperationGate(),
+            clock);
+        await lifecycle.StartAsync(
+            TimeSpan.FromMinutes(25),
+            [new FocusClientSelection("Laptop", ["youtube"], [])]);
+        clock.Advance(TimeSpan.FromMinutes(25));
+        adGuard.FailNextUpdateForClient = "Laptop";
+
+        var firstRecovery = new FocusSessionRecoveryService(
+            database.Context,
+            new FocusSessionMutationService(database.Context, adGuard),
+            new FocusSessionOperationGate(),
+            clock);
+        await Assert.ThrowsAsync<AdGuardIntegrationException>(() => firstRecovery.RecoverAsync());
+        var restoringSession = await database.Context.Sessions.SingleAsync();
+        Assert.Equal("restoring", restoringSession.Status);
+        Assert.Equal("timer", restoringSession.EndReason);
+
+        await using var restartedContext = database.CreateContext();
+        var restartedRecovery = new FocusSessionRecoveryService(
+            restartedContext,
+            new FocusSessionMutationService(restartedContext, adGuard),
+            new FocusSessionOperationGate(),
+            clock);
+
+        Assert.Equal(1, await restartedRecovery.RecoverAsync());
+        Assert.Equal("completed", (await restartedContext.Sessions.SingleAsync()).Status);
+        Assert.Equal(
+            ["existing"],
+            (await adGuard.GetClientsAsync()).Single().BlockedServices);
+    }
+
     private static async Task<FocusMutationPlan> CreatePlanAsync(
         FocusMutationPlanner planner,
         string clientName,
@@ -301,19 +497,36 @@ public sealed class FocusMutationTests
         {
             var connection = new SqliteConnection("Data Source=:memory:");
             await connection.OpenAsync();
-            var options = new DbContextOptionsBuilder<AgFocusedDbContext>()
-                .UseSqlite(connection)
-                .Options;
-            var context = new AgFocusedDbContext(options);
+            var database = new TestDatabase(connection, CreateContext(connection));
+            var context = database.Context;
             await context.Database.MigrateAsync();
-            return new TestDatabase(connection, context);
+            return database;
         }
+
+        public AgFocusedDbContext CreateContext() => CreateContext(Connection);
 
         public async ValueTask DisposeAsync()
         {
             await Context.DisposeAsync();
             await Connection.DisposeAsync();
         }
+
+        private static AgFocusedDbContext CreateContext(SqliteConnection connection)
+        {
+            var options = new DbContextOptionsBuilder<AgFocusedDbContext>()
+                .UseSqlite(connection)
+                .Options;
+            return new AgFocusedDbContext(options);
+        }
+    }
+
+    private sealed class ManualTimeProvider(DateTimeOffset initialTime) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = initialTime;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan duration) => _utcNow = _utcNow.Add(duration);
     }
 
     private sealed class FakeAdGuardClient(

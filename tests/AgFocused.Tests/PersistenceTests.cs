@@ -22,10 +22,42 @@ public sealed class PersistenceTests
         var appliedMigrations = await dbContext.Database.GetAppliedMigrationsAsync();
         var tables = await ReadTableNamesAsync(connection);
 
-        Assert.Equal(2, appliedMigrations.Count());
+        Assert.Equal(3, appliedMigrations.Count());
         Assert.Contains("settings", tables);
         Assert.Contains("client_profiles", tables);
         Assert.Contains("sessions", tables);
+    }
+
+    [Fact]
+    public async Task ActiveSessionMigrationReservesSlotForExistingSession()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var dbContext = CreateDbContext(connection);
+        await dbContext.Database.MigrateAsync("20261231155531_AddFocusSessions");
+
+        await using (var insert = connection.CreateCommand())
+        {
+            insert.CommandText = """
+                INSERT INTO sessions
+                    (id, started_at, ends_at, clients, snapshots_json, applied_changes_json, status)
+                VALUES
+                    ('00000000-0000-0000-0000-000000000001',
+                     '2026-12-31T16:00:00+00:00',
+                     '2026-12-31T16:25:00+00:00',
+                     '[]', '{}', '{}', 'active')
+                """;
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await dbContext.Database.MigrateAsync();
+        await using var read = connection.CreateCommand();
+        read.CommandText = """
+            SELECT active_slot FROM sessions
+            WHERE id = '00000000-0000-0000-0000-000000000001'
+            """;
+
+        Assert.Equal(1L, await read.ExecuteScalarAsync());
     }
 
     [Fact]

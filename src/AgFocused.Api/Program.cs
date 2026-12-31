@@ -35,12 +35,17 @@ builder.Services.AddDbContext<AgFocusedDbContext>(options => options.UseSqlite(c
 builder.Services.AddDataProtection()
     .SetApplicationName("ag-focused")
     .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<FocusSessionOperationGate>();
 builder.Services.AddScoped<SettingsService>();
 builder.Services.AddScoped<IAdGuardSettingsProvider>(
     services => services.GetRequiredService<SettingsService>());
 builder.Services.AddScoped<ClientProfileService>();
 builder.Services.AddScoped<FocusMutationPlanner>();
 builder.Services.AddScoped<FocusSessionMutationService>();
+builder.Services.AddScoped<FocusSessionLifecycleService>();
+builder.Services.AddScoped<FocusSessionRecoveryService>();
+builder.Services.AddHostedService<FocusSessionRecoveryWorker>();
 builder.Services.AddHttpClient<IAdGuardClient, AdGuardClient>();
 
 var app = builder.Build();

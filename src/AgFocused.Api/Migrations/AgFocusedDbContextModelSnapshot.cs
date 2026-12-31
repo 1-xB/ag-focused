@@ -88,6 +88,10 @@ namespace AgFocused.Api.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("id");
 
+                    b.Property<int?>("ActiveSlot")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("active_slot");
+
                     b.Property<string>("AppliedChangesJson")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -133,6 +137,9 @@ namespace AgFocused.Api.Migrations
                         .HasColumnName("stop_requested_at");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ActiveSlot")
+                        .IsUnique();
 
                     b.ToTable("sessions", (string)null);
                 });

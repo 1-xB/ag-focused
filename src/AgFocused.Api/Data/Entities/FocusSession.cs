@@ -9,6 +9,7 @@ public sealed class FocusSession
     public string SnapshotsJson { get; set; } = "{}";
     public string AppliedChangesJson { get; set; } = "{}";
     public string Status { get; set; } = "starting";
+    public int? ActiveSlot { get; set; } = 1;
     public string? EndReason { get; set; }
     public DateTimeOffset? StopRequestedAt { get; set; }
 }

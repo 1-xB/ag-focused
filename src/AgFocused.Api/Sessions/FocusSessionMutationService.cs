@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgFocused.Api.AdGuard;
+using AgFocused.Api.Contracts;
 using AgFocused.Api.Data;
 using AgFocused.Api.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -11,10 +12,6 @@ public sealed class FocusSessionMutationService(
     AgFocusedDbContext dbContext,
     IAdGuardClient adGuardClient)
 {
-    private const string StartingStatus = "starting";
-    private const string ActiveStatus = "active";
-    private const string RestoringStatus = "restoring";
-
     public async Task ApplyAsync(
         FocusMutationPlan plan,
         CancellationToken cancellationToken = default)
@@ -43,7 +40,8 @@ public sealed class FocusSessionMutationService(
                 plan.Clients.Select(client => client.ClientName).ToArray()),
             SnapshotsJson = JsonSerializer.Serialize(snapshot),
             AppliedChangesJson = JsonSerializer.Serialize(EmptyAppliedState()),
-            Status = StartingStatus
+            Status = FocusSessionState.Starting.ToString().ToLowerInvariant(),
+            ActiveSlot = 1
         };
         dbContext.Sessions.Add(session);
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -108,7 +106,7 @@ public sealed class FocusSessionMutationService(
                 await SaveAppliedStateAsync(session, applied, cancellationToken);
             }
 
-            session.Status = ActiveStatus;
+            FocusSessionStatusTransitions.Transition(session, FocusSessionState.Active);
             await dbContext.SaveChangesAsync(cancellationToken);
         }
         catch (Exception applyException)
@@ -135,18 +133,48 @@ public sealed class FocusSessionMutationService(
     public async Task RestoreAsync(
         Guid sessionId,
         FocusSessionFinalStatus finalStatus = FocusSessionFinalStatus.Completed,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? endReason = null)
     {
         var session = await dbContext.Sessions.SingleOrDefaultAsync(
             item => item.Id == sessionId,
             cancellationToken)
             ?? throw new KeyNotFoundException($"Focus session '{sessionId}' was not found.");
-        if (session.Status is "completed" or "cancelled" or "failed")
+        var currentStatus = FocusSessionStatusTransitions.Parse(session.Status);
+        if (currentStatus is FocusSessionState.Completed
+            or FocusSessionState.Cancelled
+            or FocusSessionState.Failed)
         {
             return;
         }
 
-        session.Status = RestoringStatus;
+        if (endReason is not null)
+        {
+            if (endReason is not ("timer" or "user"))
+            {
+                throw new ArgumentException(
+                    "Focus session end reason must be 'timer' or 'user'.",
+                    nameof(endReason));
+            }
+
+            session.EndReason = endReason;
+        }
+        else if (session.EndReason is null)
+        {
+            session.EndReason = finalStatus switch
+            {
+                FocusSessionFinalStatus.Completed => "timer",
+                FocusSessionFinalStatus.Cancelled => "user",
+                FocusSessionFinalStatus.Failed => null,
+                _ => throw new ArgumentOutOfRangeException(nameof(finalStatus))
+            };
+        }
+
+        if (currentStatus != FocusSessionState.Restoring)
+        {
+            FocusSessionStatusTransitions.Transition(session, FocusSessionState.Restoring);
+        }
+
         await dbContext.SaveChangesAsync(cancellationToken);
 
         var snapshot = Deserialize<SessionMutationSnapshot>(session.SnapshotsJson);
@@ -211,7 +239,9 @@ public sealed class FocusSessionMutationService(
             await SaveAppliedStateAsync(session, applied, cancellationToken);
         }
 
-        session.Status = finalStatus.ToString().ToLowerInvariant();
+        FocusSessionStatusTransitions.Transition(
+            session,
+            Enum.Parse<FocusSessionState>(finalStatus.ToString()));
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 

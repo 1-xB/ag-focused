@@ -81,6 +81,8 @@ public sealed class AgFocusedDbContext(DbContextOptions<AgFocusedDbContext> opti
                 .HasColumnName("status")
                 .HasDefaultValue("starting")
                 .IsRequired();
+            entity.Property(session => session.ActiveSlot).HasColumnName("active_slot");
+            entity.HasIndex(session => session.ActiveSlot).IsUnique();
             entity.Property(session => session.EndReason).HasColumnName("end_reason");
             entity.Property(session => session.StopRequestedAt).HasColumnName("stop_requested_at");
         });

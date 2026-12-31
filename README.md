@@ -93,3 +93,9 @@ Narzędzie migracji jest przypięte w `dotnet-tools.json`. Po sklonowaniu repozy
 Reguły domen są dopisywane między `! ag-focused start` i `! ag-focused end`. Nazwy klientów w `$client` mają escapowane backslashe, apostrofy, przecinki i pionowe kreski; niepoprawne domeny i znaki sterujące są odrzucane.
 
 `FocusSessionMutationService` zapisuje snapshot i postęp każdej operacji przed/po wywołaniu AdGuarda. Przy przywracaniu usuwa tylko usługi dodane przez sesję oraz własny blok reguł. Ręczne zmiany poza tym blokiem i pozostałe pola klienta są zachowywane. Niepełne przywracanie pozostawia sesję w stanie `restoring`, aby można je było ponowić.
+
+### Cykl życia sesji
+
+`FocusSessionLifecycleService` przyjmuje dodatni czas trwania, wylicza czasy UTC i uruchamia plan z aktualnym snapshotem. Jednoczesny start jest blokowany w aplikacji oraz przez unikalny slot w SQLite, zwalniany dopiero po przejściu do statusu końcowego. Dozwolone przejścia statusów są walidowane.
+
+`FocusSessionRecoveryWorker` sprawdza zapisane sesje co sekundę. Po restarcie wycofuje niedokończone `starting`, pozostawia przyszłe `active` i przywraca wygasłe `active` oraz `restoring`. Błędy przywracania są logowane i ponawiane po 5, 10, 20, 40, 80, 160, a następnie co najwyżej 300 sekund; sesja pozostaje w `restoring` aż do powodzenia.
