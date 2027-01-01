@@ -8,6 +8,7 @@ public sealed class AgFocusedDbContext(DbContextOptions<AgFocusedDbContext> opti
 {
     public DbSet<AppSettings> Settings => Set<AppSettings>();
     public DbSet<ClientProfile> ClientProfiles => Set<ClientProfile>();
+    public DbSet<ExtensionClientToken> ExtensionClientTokens => Set<ExtensionClientToken>();
     public DbSet<FocusSession> Sessions => Set<FocusSession>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -48,6 +49,26 @@ public sealed class AgFocusedDbContext(DbContextOptions<AgFocusedDbContext> opti
                 .HasColumnName("custom_domains")
                 .HasColumnType("TEXT")
                 .HasDefaultValue("[]")
+                .IsRequired();
+            entity.Property(profile => profile.YoutubeNoFeed)
+                .HasColumnName("youtube_no_feed")
+                .HasDefaultValue(false)
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<ExtensionClientToken>(entity =>
+        {
+            entity.ToTable("extension_client_tokens");
+            entity.HasKey(token => token.ClientName);
+            entity.Property(token => token.ClientName)
+                .HasColumnName("client_name")
+                .HasMaxLength(256);
+            entity.Property(token => token.TokenHash)
+                .HasColumnName("token_hash")
+                .IsRequired();
+            entity.HasIndex(token => token.TokenHash).IsUnique();
+            entity.Property(token => token.CreatedAt)
+                .HasColumnName("created_at")
                 .IsRequired();
         });
 

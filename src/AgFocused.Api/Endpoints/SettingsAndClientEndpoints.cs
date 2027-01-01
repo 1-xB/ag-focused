@@ -55,6 +55,17 @@ public static class SettingsAndClientEndpoints
             return Results.Ok(new ClientListDto(clients, timeProvider.GetUtcNow()));
         });
 
+        group.MapGet("/services", async (
+            IAdGuardClient adGuardClient,
+            CancellationToken cancellationToken) =>
+        {
+            var services = await adGuardClient.GetBlockedServicesCatalogAsync(cancellationToken);
+            return Results.Ok(services
+                .Select(service => new BlockedServiceDto(service.Id, service.Name))
+                .OrderBy(service => service.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToArray());
+        });
+
         group.MapPut("/clients/{name}/profile", async (
             string name,
             ClientProfileUpdateDto request,

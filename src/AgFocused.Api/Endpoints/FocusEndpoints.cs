@@ -1,3 +1,4 @@
+using AgFocused.Api.Profiles;
 using AgFocused.Api.Sessions;
 
 namespace AgFocused.Api.Endpoints;
@@ -17,11 +18,21 @@ public static class FocusEndpoints
             FocusStartRequest request,
             FocusSessionLifecycleService lifecycleService,
             FocusSessionControlService controlService,
+            ClientProfileService profileService,
             CancellationToken cancellationToken) =>
         {
+            var profiles = await profileService.GetManyAsync(
+                request.Clients.Select(client => client.ClientName).ToArray(),
+                cancellationToken);
+            var clients = request.Clients
+                .Select(client => client with
+                {
+                    YoutubeNoFeed = profiles[client.ClientName].YoutubeNoFeed
+                })
+                .ToArray();
             await lifecycleService.StartAsync(
                 TimeSpan.FromMinutes(request.DurationMinutes),
-                request.Clients,
+                clients,
                 cancellationToken);
             return Results.Ok(await controlService.GetStatusAsync(cancellationToken));
         });

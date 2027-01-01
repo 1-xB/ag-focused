@@ -120,6 +120,33 @@ public sealed class AdGuardClientTests
     }
 
     [Fact]
+    public async Task GetBlockedServicesCatalogAsyncReadsServiceIdsAndNames()
+    {
+        using var handler = JsonHandler(
+            "http://adguard.local:3000/control/blocked_services/all",
+            """
+            {
+              "blocked_services": [
+                { "id": "youtube", "name": "YouTube", "rules": ["||youtube.com^"] },
+                { "id": "instagram", "name": "Instagram", "rules": ["||instagram.com^"] }
+              ],
+              "groups": []
+            }
+            """);
+        using var httpClient = new HttpClient(handler);
+        var client = CreateClient(httpClient);
+
+        var services = await client.GetBlockedServicesCatalogAsync();
+
+        Assert.Equal(
+            [
+                new AdGuardServiceInfo("youtube", "YouTube"),
+                new AdGuardServiceInfo("instagram", "Instagram")
+            ],
+            services);
+    }
+
+    [Fact]
     public async Task SetUserRulesAsync_PostsTheEntireRulesList()
     {
         using var handler = new StubHandler(request =>

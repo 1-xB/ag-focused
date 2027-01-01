@@ -11,4 +11,7 @@ public sealed record ClientDto(
 
 public sealed record ClientProfileDto(
     IReadOnlyList<string> Services,
-    IReadOnlyList<string> CustomDomains);
+    IReadOnlyList<string> CustomDomains,
+    bool YoutubeNoFeed = false);
+
+public sealed record BlockedServiceDto(string Id, string Name);

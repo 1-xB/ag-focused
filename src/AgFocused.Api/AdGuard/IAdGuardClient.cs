@@ -16,6 +16,9 @@ public interface IAdGuardClient
     Task<AdGuardBlockedServicesInfo> GetGlobalBlockedServicesAsync(
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<AdGuardServiceInfo>> GetBlockedServicesCatalogAsync(
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<string>> GetUserRulesAsync(
         CancellationToken cancellationToken = default);
 

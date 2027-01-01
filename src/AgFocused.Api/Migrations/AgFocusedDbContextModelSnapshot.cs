@@ -77,9 +77,39 @@ namespace AgFocused.Api.Migrations
                         .HasDefaultValue("[]")
                         .HasColumnName("services");
 
+                    b.Property<bool>("YoutubeNoFeed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false)
+                        .HasColumnName("youtube_no_feed");
+
                     b.HasKey("ClientName");
 
                     b.ToTable("client_profiles", (string)null);
+                });
+
+            modelBuilder.Entity("AgFocused.Api.Data.Entities.ExtensionClientToken", b =>
+                {
+                    b.Property<string>("ClientName")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("client_name");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("token_hash");
+
+                    b.HasKey("ClientName");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("extension_client_tokens", (string)null);
                 });
 
             modelBuilder.Entity("AgFocused.Api.Data.Entities.FocusSession", b =>

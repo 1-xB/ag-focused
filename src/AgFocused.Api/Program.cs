@@ -102,6 +102,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<FocusSessionOperationGate>();
 builder.Services.AddScoped<IPasswordHasher<AppSettings>, PasswordHasher<AppSettings>>();
 builder.Services.AddScoped<AdminAuthenticationService>();
+builder.Services.AddScoped<ExtensionTokenService>();
 builder.Services.AddScoped<SettingsService>();
 builder.Services.AddScoped<IAdGuardSettingsProvider>(
     services => services.GetRequiredService<SettingsService>());
@@ -135,6 +136,7 @@ app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapAuthEndpoints();
 app.MapSettingsAndClientEndpoints();
 app.MapFocusEndpoints();
+app.MapExtensionEndpoints();
 app.MapFallback(async context =>
 {
     if (context.Request.Path.StartsWithSegments("/api"))

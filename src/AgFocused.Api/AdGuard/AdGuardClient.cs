@@ -79,6 +79,38 @@ public sealed class AdGuardClient(
         return new AdGuardBlockedServicesInfo(ParseStringArray(ids, "ids"), schedule);
     }
 
+    public async Task<IReadOnlyList<AdGuardServiceInfo>> GetBlockedServicesCatalogAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var root = await GetJsonAsync(
+            "control/blocked_services/all",
+            "GET /control/blocked_services/all",
+            cancellationToken);
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("blocked_services", out var services)
+            || services.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException(
+                "AdGuard Home returned an invalid blocked-services catalog.");
+        }
+
+        var catalog = new List<AdGuardServiceInfo>();
+        foreach (var service in services.EnumerateArray())
+        {
+            if (service.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidDataException(
+                    "AdGuard Home returned an invalid service in the blocked-services catalog.");
+            }
+
+            catalog.Add(new AdGuardServiceInfo(
+                ReadRequiredString(service, "id"),
+                ReadRequiredString(service, "name")));
+        }
+
+        return catalog;
+    }
+
     public async Task<IReadOnlyList<string>> GetUserRulesAsync(
         CancellationToken cancellationToken = default)
     {

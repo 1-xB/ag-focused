@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Net.Http.Json;
 using AgFocused.Api.AdGuard;
+using AgFocused.Api.Contracts;
 using AgFocused.Api.Data;
 using AgFocused.Api.Data.Entities;
 using AgFocused.Api.Profiles;
@@ -108,6 +109,13 @@ public sealed class ApiTests
         Assert.Equal(
             "youtube",
             profiledClients["clients"]![0]!["profile"]!["services"]![0]!.GetValue<string>());
+        Assert.False(profiledClients["clients"]![0]!["profile"]!["youtubeNoFeed"]!.GetValue<bool>());
+
+        var catalogResponse = await client.GetAsync("/api/services");
+        Assert.Equal(HttpStatusCode.OK, catalogResponse.StatusCode);
+        var catalog = JsonNode.Parse(await catalogResponse.Content.ReadAsStringAsync())!;
+        Assert.Equal("youtube", catalog[0]!["id"]!.GetValue<string>());
+        Assert.Equal("YouTube", catalog[0]!["name"]!.GetValue<string>());
 
         var startRequest = new FocusStartRequest(
             25,
@@ -151,6 +159,132 @@ public sealed class ApiTests
             (await factory.AdGuard.GetUserRulesAsync()).ToArray());
     }
 
+    [Fact]
+    public async Task ExtensionTokenIsScopedToClientAndCanBeRotatedOrRevoked()
+    {
+        using var factory = new ApiTestFactory();
+        using var adminClient = CreateHttpsClient(factory);
+        await SetupAndLoginAsync(adminClient);
+        Assert.Equal(HttpStatusCode.OK,
+            (await adminClient.PutAsJsonAsync(
+                "/api/clients/Laptop/profile",
+                new ClientProfileUpdateDto("Laptop", [], [], YoutubeNoFeed: true))).StatusCode);
+        var noTokenInfo = JsonNode.Parse(
+            await (await adminClient.GetAsync("/api/extension/token/Laptop"))
+                .Content.ReadAsStringAsync())!;
+        Assert.False(noTokenInfo["configured"]!.GetValue<bool>());
+
+        var createdResponse = await adminClient.PostAsJsonAsync(
+            "/api/extension/token",
+            new ExtensionTokenRequest("Laptop"));
+        Assert.Equal(HttpStatusCode.OK, createdResponse.StatusCode);
+        var created = JsonNode.Parse(await createdResponse.Content.ReadAsStringAsync())!;
+        var firstToken = created["token"]!.GetValue<string>();
+        Assert.Equal("Laptop", created["clientName"]!.GetValue<string>());
+        var tabletTokenResponse = await adminClient.PostAsJsonAsync(
+            "/api/extension/token",
+            new ExtensionTokenRequest("Tablet"));
+        var tabletToken = JsonNode.Parse(await tabletTokenResponse.Content.ReadAsStringAsync())!
+            ["token"]!.GetValue<string>();
+        var tokenInfo = JsonNode.Parse(
+            await (await adminClient.GetAsync("/api/extension/token/Laptop"))
+                .Content.ReadAsStringAsync())!;
+        Assert.True(tokenInfo["configured"]!.GetValue<bool>());
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<AgFocusedDbContext>();
+            var persistedHash = (await dbContext.ExtensionClientTokens
+                .SingleAsync(item => item.ClientName == "Laptop")).TokenHash;
+            Assert.NotEqual(firstToken, persistedHash);
+            Assert.Equal(64, persistedHash.Length);
+        }
+
+        using var extensionClient = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+        extensionClient.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", firstToken);
+        var inactive = JsonNode.Parse(
+            await (await extensionClient.GetAsync("/api/extension/status"))
+                .Content.ReadAsStringAsync())!;
+        Assert.False(inactive["active"]!.GetValue<bool>());
+
+        var startResponse = await adminClient.PostAsJsonAsync(
+            "/api/focus/start",
+            new FocusStartRequest(
+                25,
+                [new FocusClientSelection("Laptop", [], [], YoutubeNoFeed: true)]));
+        Assert.Equal(HttpStatusCode.OK, startResponse.StatusCode);
+        var active = JsonNode.Parse(
+            await (await extensionClient.GetAsync("/api/extension/status"))
+                .Content.ReadAsStringAsync())!;
+        Assert.True(active["active"]!.GetValue<bool>());
+        Assert.True(active["youtubeNoFeed"]!.GetValue<bool>());
+        Assert.NotNull(active["endsAt"]);
+        using var tabletExtensionClient = factory.CreateClient(
+            new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://localhost")
+            });
+        tabletExtensionClient.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", tabletToken);
+        var tabletStatus = JsonNode.Parse(
+            await (await tabletExtensionClient.GetAsync("/api/extension/status"))
+                .Content.ReadAsStringAsync())!;
+        Assert.False(tabletStatus["active"]!.GetValue<bool>());
+
+        var rotatedResponse = await adminClient.PostAsJsonAsync(
+            "/api/extension/token",
+            new ExtensionTokenRequest("Laptop"));
+        var rotated = JsonNode.Parse(await rotatedResponse.Content.ReadAsStringAsync())!;
+        var secondToken = rotated["token"]!.GetValue<string>();
+        Assert.NotEqual(firstToken, secondToken);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await extensionClient.GetAsync("/api/extension/status")).StatusCode);
+
+        extensionClient.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", secondToken);
+        Assert.Equal(HttpStatusCode.OK,
+            (await extensionClient.GetAsync("/api/extension/status")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await adminClient.DeleteAsync("/api/extension/token/Laptop")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await extensionClient.GetAsync("/api/extension/status")).StatusCode);
+        var revokedInfo = JsonNode.Parse(
+            await (await adminClient.GetAsync("/api/extension/token/Laptop"))
+                .Content.ReadAsStringAsync())!;
+        Assert.False(revokedInfo["configured"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task ProfileAndFocusApiRejectConflictingYoutubeModes()
+    {
+        using var factory = new ApiTestFactory();
+        using var client = CreateHttpsClient(factory);
+        await SetupAndLoginAsync(client);
+
+        var profileConflict = await client.PutAsJsonAsync(
+            "/api/clients/Laptop/profile",
+            new ClientProfileUpdateDto(
+                "Laptop",
+                ["youtube"],
+                [],
+                YoutubeNoFeed: true));
+        Assert.Equal(HttpStatusCode.BadRequest, profileConflict.StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.PutAsJsonAsync(
+                "/api/clients/Laptop/profile",
+                new ClientProfileUpdateDto("Laptop", [], [], YoutubeNoFeed: true))).StatusCode);
+        var sessionConflict = await client.PostAsJsonAsync(
+            "/api/focus/start",
+            new FocusStartRequest(
+                25,
+                [new FocusClientSelection("Laptop", ["youtube"], [], YoutubeNoFeed: false)]));
+        Assert.Equal(HttpStatusCode.BadRequest, sessionConflict.StatusCode);
+    }
+
     private static async Task SetupAndLoginAsync(HttpClient client)
     {
         Assert.Equal(HttpStatusCode.NoContent,
@@ -177,8 +311,7 @@ public sealed class ApiTests
         {
             _connection.Open();
             AdGuard = new FakeApiAdGuardClient();
-            Clock = new ManualTimeProvider(
-                new DateTimeOffset(2026, 12, 31, 16, 0, 0, TimeSpan.Zero));
+            Clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
         }
 
         public FakeApiAdGuardClient AdGuard { get; }
@@ -232,7 +365,8 @@ public sealed class ApiTests
         private readonly Dictionary<string, AdGuardClientInfo> _clients =
             new(StringComparer.Ordinal)
             {
-                ["Laptop"] = CreateClient()
+                ["Laptop"] = CreateClient("Laptop", "192.168.1.11"),
+                ["Tablet"] = CreateClient("Tablet", "192.168.1.12")
             };
         private IReadOnlyList<string> _rules = ["||keep.example^"];
 
@@ -255,6 +389,11 @@ public sealed class ApiTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new AdGuardBlockedServicesInfo([], null));
 
+        public Task<IReadOnlyList<AdGuardServiceInfo>> GetBlockedServicesCatalogAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AdGuardServiceInfo>>(
+                [new AdGuardServiceInfo("youtube", "YouTube")]);
+
         public Task<IReadOnlyList<string>> GetUserRulesAsync(
             CancellationToken cancellationToken = default) =>
             Task.FromResult(_rules);
@@ -276,22 +415,20 @@ public sealed class ApiTests
             return Task.CompletedTask;
         }
 
-        private static AdGuardClientInfo CreateClient()
+        private static AdGuardClientInfo CreateClient(string name, string address)
         {
-            using var document = JsonDocument.Parse(
-                """
-                {
-                  "name": "Laptop",
-                  "ids": ["192.168.1.11"],
-                  "use_global_blocked_services": false,
-                  "blocked_services": [],
-                  "blocked_services_schedule": null
-                }
-                """);
+            using var document = JsonDocument.Parse(JsonSerializer.Serialize(new
+            {
+                name,
+                ids = new[] { address },
+                use_global_blocked_services = false,
+                blocked_services = Array.Empty<string>(),
+                blocked_services_schedule = (object?)null
+            }));
             var raw = document.RootElement.Clone();
             return new AdGuardClientInfo(
-                "Laptop",
-                ["192.168.1.11"],
+                name,
+                [address],
                 false,
                 [],
                 null,

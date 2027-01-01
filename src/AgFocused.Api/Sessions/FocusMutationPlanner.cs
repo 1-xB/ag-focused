@@ -53,6 +53,14 @@ public sealed class FocusMutationPlanner(IAdGuardClient adGuardClient)
                     $"Service identifiers cannot be empty for client '{selection.ClientName}'.",
                     nameof(selections));
             }
+
+            if (selection.YoutubeNoFeed
+                && selection.Services.Contains("youtube", StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException(
+                    $"YouTube cannot be fully blocked when 'YouTube without feed' is enabled for client '{selection.ClientName}'.",
+                    nameof(selections));
+            }
         }
 
         var clients = await adGuardClient.GetClientsAsync(cancellationToken);

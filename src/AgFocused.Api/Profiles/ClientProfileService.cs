@@ -69,6 +69,14 @@ public sealed class ClientProfileService(AgFocusedDbContext dbContext)
                 nameof(request.CustomDomains));
         }
 
+        if (request.YoutubeNoFeed
+            && request.Services.Contains("youtube", StringComparer.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "YouTube cannot be fully blocked when 'YouTube without feed' is enabled.",
+                nameof(request));
+        }
+
         var profile = await dbContext.ClientProfiles.FindAsync(
             [request.ClientName],
             cancellationToken);
@@ -80,6 +88,7 @@ public sealed class ClientProfileService(AgFocusedDbContext dbContext)
 
         profile.ServicesJson = JsonSerializer.Serialize(request.Services);
         profile.CustomDomainsJson = JsonSerializer.Serialize(request.CustomDomains);
+        profile.YoutubeNoFeed = request.YoutubeNoFeed;
         await dbContext.SaveChangesAsync(cancellationToken);
         return ToDto(profile);
     }
@@ -89,5 +98,6 @@ public sealed class ClientProfileService(AgFocusedDbContext dbContext)
             JsonSerializer.Deserialize<List<string>>(profile.ServicesJson)
                 ?? throw new InvalidDataException("Stored client services are not a JSON list."),
             JsonSerializer.Deserialize<List<string>>(profile.CustomDomainsJson)
-                ?? throw new InvalidDataException("Stored custom domains are not a JSON list."));
+                ?? throw new InvalidDataException("Stored custom domains are not a JSON list."),
+            profile.YoutubeNoFeed);
 }

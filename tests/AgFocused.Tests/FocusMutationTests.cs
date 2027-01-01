@@ -562,6 +562,10 @@ public sealed class FocusMutationTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new AdGuardBlockedServicesInfo(GlobalServices, null));
 
+        public Task<IReadOnlyList<AdGuardServiceInfo>> GetBlockedServicesCatalogAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AdGuardServiceInfo>>([]);
+
         public Task<IReadOnlyList<string>> GetUserRulesAsync(
             CancellationToken cancellationToken = default) =>
             Task.FromResult(_rules);

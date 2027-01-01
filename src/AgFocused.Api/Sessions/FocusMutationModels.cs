@@ -6,7 +6,8 @@ namespace AgFocused.Api.Sessions;
 public sealed record FocusClientSelection(
     string ClientName,
     IReadOnlyList<string> Services,
-    IReadOnlyList<string> CustomDomains);
+    IReadOnlyList<string> CustomDomains,
+    bool YoutubeNoFeed = false);
 
 public sealed record FocusMutationPlan(
     Guid SessionId,

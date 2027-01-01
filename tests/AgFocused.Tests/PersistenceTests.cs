@@ -22,9 +22,10 @@ public sealed class PersistenceTests
         var appliedMigrations = await dbContext.Database.GetAppliedMigrationsAsync();
         var tables = await ReadTableNamesAsync(connection);
 
-        Assert.Equal(3, appliedMigrations.Count());
+        Assert.Equal(4, appliedMigrations.Count());
         Assert.Contains("settings", tables);
         Assert.Contains("client_profiles", tables);
+        Assert.Contains("extension_client_tokens", tables);
         Assert.Contains("sessions", tables);
     }
 
@@ -135,6 +136,50 @@ public sealed class PersistenceTests
         Assert.Equal(["youtube", "reddit"], updated.Services);
         Assert.Equal(["example.org", "example.net"], loaded.CustomDomains);
         Assert.Equal(["youtube", "reddit"], loaded.Services);
+    }
+
+    [Fact]
+    public async Task ClientProfilePersistsYoutubeNoFeedAndRejectsFullYoutubeBlock()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var dbContext = CreateDbContext(connection);
+        await dbContext.Database.MigrateAsync();
+        var service = new ClientProfileService(dbContext);
+
+        var saved = await service.SaveAsync(new ClientProfileUpdateDto(
+            "Laptop",
+            ["instagram"],
+            ["focus.example"],
+            YoutubeNoFeed: true));
+
+        Assert.True(saved.YoutubeNoFeed);
+        Assert.True((await service.GetAsync("Laptop")).YoutubeNoFeed);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.SaveAsync(
+            new ClientProfileUpdateDto("Laptop", ["YouTube"], [], YoutubeNoFeed: true)));
+    }
+
+    [Fact]
+    public async Task YoutubeNoFeedMigrationAddsDisabledSettingToExistingProfiles()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var dbContext = CreateDbContext(connection);
+        await dbContext.Database.MigrateAsync("20261231160755_AddFocusSessionActiveSlot");
+
+        await using (var insert = connection.CreateCommand())
+        {
+            insert.CommandText = """
+                INSERT INTO client_profiles (client_name, services, custom_domains)
+                VALUES ('Laptop', '["youtube"]', '[]')
+                """;
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await dbContext.Database.MigrateAsync();
+        var profile = await new ClientProfileService(dbContext).GetAsync("Laptop");
+
+        Assert.False(profile.YoutubeNoFeed);
     }
 
     private static AgFocusedDbContext CreateDbContext(SqliteConnection connection)
