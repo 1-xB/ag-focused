@@ -1,13 +1,29 @@
 import { useState, type FormEvent } from 'react'
+import type { Copy, Language, Theme } from '../i18n'
 
 interface AuthScreenProps {
   mode: 'setup' | 'login'
   busy: boolean
   error: string | null
+  copy: Copy
+  language: Language
+  theme: Theme
+  onLanguageChange: (language: Language) => void
+  onThemeChange: (theme: Theme) => void
   onSubmit: (password: string) => Promise<void>
 }
 
-export function AuthScreen({ mode, busy, error, onSubmit }: AuthScreenProps) {
+export function AuthScreen({
+  mode,
+  busy,
+  error,
+  copy,
+  language,
+  theme,
+  onLanguageChange,
+  onThemeChange,
+  onSubmit,
+}: AuthScreenProps) {
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const isSetup = mode === 'setup'
@@ -20,6 +36,27 @@ export function AuthScreen({ mode, busy, error, onSubmit }: AuthScreenProps) {
 
   return (
     <main className="auth-page">
+      <div className="auth-preferences">
+        <label>
+          <span>{copy.language}</span>
+          <select
+            aria-label={copy.language}
+            onChange={(event) => onLanguageChange(event.target.value as Language)}
+            value={language}
+          >
+            <option value="pl">Polski</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <button
+          aria-label={theme === 'light' ? copy.useDarkTheme : copy.useLightTheme}
+          className="theme-toggle"
+          onClick={() => onThemeChange(theme === 'light' ? 'dark' : 'light')}
+          type="button"
+        >
+          {theme === 'light' ? copy.darkTheme : copy.lightTheme}
+        </button>
+      </div>
       <div className="auth-card">
         <a className="brand brand-auth" href="/" aria-label="ag-focused">
           <span className="brand-mark" aria-hidden="true">
@@ -31,18 +68,18 @@ export function AuthScreen({ mode, busy, error, onSubmit }: AuthScreenProps) {
           <span>ag-focused</span>
         </a>
         <div className="auth-heading">
-          <span className="eyebrow">{isSetup ? 'PIERWSZE URUCHOMIENIE' : 'WITAJ PONOWNIE'}</span>
-          <h1>{isSetup ? 'Zacznij od skupienia.' : 'Zaloguj się'}</h1>
+          <span className="eyebrow">{isSetup ? copy.firstLaunch : copy.welcomeBack}</span>
+          <h1>{isSetup ? copy.setupTitle : copy.loginTitle}</h1>
           <p>
             {isSetup
-              ? 'Ustaw hasło administratora, aby zabezpieczyć panel.'
-              : 'Zaloguj się, aby zarządzać swoimi sesjami.'}
+              ? copy.setupDescription
+              : copy.loginDescription}
           </p>
         </div>
 
         <form className="stack-form" onSubmit={handleSubmit}>
           <label className="field">
-            <span>Hasło administratora</span>
+            <span>{copy.adminPassword}</span>
             <input
               autoComplete={isSetup ? 'new-password' : 'current-password'}
               minLength={isSetup ? 12 : undefined}
@@ -52,11 +89,11 @@ export function AuthScreen({ mode, busy, error, onSubmit }: AuthScreenProps) {
               type="password"
               value={password}
             />
-            {isSetup && <small>Użyj co najmniej 12 znaków.</small>}
+            {isSetup && <small>{copy.passwordHint}</small>}
           </label>
           {isSetup && (
             <label className="field">
-              <span>Powtórz hasło</span>
+              <span>{copy.confirmPassword}</span>
               <input
                 autoComplete="new-password"
                 maxLength={256}
@@ -66,7 +103,7 @@ export function AuthScreen({ mode, busy, error, onSubmit }: AuthScreenProps) {
                 value={confirmation}
               />
               {confirmation.length > 0 && password !== confirmation && (
-                <small className="field-error">Hasła nie są takie same.</small>
+                <small className="field-error">{copy.passwordsMismatch}</small>
               )}
             </label>
           )}
@@ -76,12 +113,12 @@ export function AuthScreen({ mode, busy, error, onSubmit }: AuthScreenProps) {
             disabled={busy || (isSetup && password !== confirmation)}
             type="submit"
           >
-            {busy ? 'Chwilę…' : isSetup ? 'Ustaw hasło' : 'Zaloguj się'}
+            {busy ? copy.working : isSetup ? copy.setPassword : copy.login}
             {!busy && <span aria-hidden="true">→</span>}
           </button>
         </form>
         <p className="auth-footnote">
-          Dostęp do panelu jest lokalny dla Twojej sieci. Poza domem używaj VPN lub HTTPS.
+          {copy.authFootnote}
         </p>
       </div>
     </main>

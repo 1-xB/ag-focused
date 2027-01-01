@@ -1,14 +1,24 @@
 import { useState, type FormEvent } from 'react'
 import type { Settings, SettingsUpdate } from '../api'
+import { errorMessage, type Copy, type Language } from '../i18n'
 
 interface SettingsPanelProps {
   settings: Settings
   disabled: boolean
+  copy: Copy
+  language: Language
   onSave: (settings: SettingsUpdate) => Promise<Settings>
   onTest: () => Promise<void>
 }
 
-export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPanelProps) {
+export function SettingsPanel({
+  settings,
+  disabled,
+  copy,
+  language,
+  onSave,
+  onTest,
+}: SettingsPanelProps) {
   const [url, setUrl] = useState(settings.adGuardUrl ?? '')
   const [username, setUsername] = useState(settings.adGuardUsername ?? '')
   const [password, setPassword] = useState('')
@@ -20,6 +30,7 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
   )
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [feedbackError, setFeedbackError] = useState<unknown | null>(null)
   const [failed, setFailed] = useState(false)
   const isConfigured = Boolean(settings.adGuardUrl && settings.adGuardPasswordConfigured)
 
@@ -27,6 +38,7 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
     event.preventDefault()
     setBusy(true)
     setFeedback(null)
+    setFeedbackError(null)
     setFailed(false)
     try {
       const saved = await onSave({
@@ -38,11 +50,11 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
       })
       setPassword('')
       setClearPassword(false)
-      setFeedback('Ustawienia zapisane.')
+      setFeedback(copy.settingsSavedFeedback)
       setExpanded(!saved.adGuardUrl || !saved.adGuardPasswordConfigured)
     } catch (error) {
       setFailed(true)
-      setFeedback(error instanceof Error ? error.message : 'Nie udało się zapisać ustawień.')
+      setFeedbackError(error)
     } finally {
       setBusy(false)
     }
@@ -51,6 +63,7 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
   async function testConnection() {
     setBusy(true)
     setFeedback(null)
+    setFeedbackError(null)
     setFailed(false)
     try {
       await onSave({
@@ -63,11 +76,11 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
       setPassword('')
       setClearPassword(false)
       await onTest()
-      setFeedback('Połączenie z AdGuard Home działa.')
+      setFeedback(copy.connectionWorks)
       setExpanded(false)
     } catch (error) {
       setFailed(true)
-      setFeedback(error instanceof Error ? error.message : 'Test połączenia nie powiódł się.')
+      setFeedbackError(error)
     } finally {
       setBusy(false)
     }
@@ -76,13 +89,14 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
   async function testSavedConnection() {
     setBusy(true)
     setFeedback(null)
+    setFeedbackError(null)
     setFailed(false)
     try {
       await onTest()
-      setFeedback('Połączenie z AdGuard Home działa.')
+      setFeedback(copy.connectionWorks)
     } catch (error) {
       setFailed(true)
-      setFeedback(error instanceof Error ? error.message : 'Test połączenia nie powiódł się.')
+      setFeedbackError(error)
     } finally {
       setBusy(false)
     }
@@ -92,12 +106,12 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
     <section className="panel settings-panel" aria-labelledby="settings-title">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">KONFIGURACJA</span>
+          <span className="eyebrow">{copy.settingsEyebrow}</span>
           <h2 id="settings-title">AdGuard Home</h2>
         </div>
         <div className="settings-title-actions">
-          <span className="settings-lock" title={disabled ? 'Zablokowane podczas sesji' : undefined}>
-            {disabled ? 'Zablokowane' : isConfigured ? 'Skonfigurowane' : 'Wymaga konfiguracji'}
+          <span className="settings-lock" title={disabled ? copy.settingsLockedHint : undefined}>
+            {disabled ? copy.settingsLocked : isConfigured ? copy.configured : copy.settingsRequired}
           </span>
           {expanded && isConfigured && (
             <button
@@ -106,7 +120,7 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
               onClick={() => setExpanded(false)}
               type="button"
             >
-              Zwiń
+              {copy.collapse}
             </button>
           )}
         </div>
@@ -115,7 +129,7 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
         <div className="settings-summary">
           <p>{settings.adGuardUrl}</p>
           {disabled && (
-            <p className="inline-hint">Ustawienia można zmieniać po zakończeniu sesji.</p>
+            <p className="inline-hint">{copy.settingsLockedHint}</p>
           )}
           <div className="settings-summary-actions">
             <button
@@ -124,7 +138,7 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
               onClick={() => void testSavedConnection()}
               type="button"
             >
-              {busy ? 'Sprawdzanie…' : 'Sprawdź połączenie'}
+              {busy ? copy.checkingConnection : copy.checkConnection}
             </button>
             <button
               className="button button-quiet button-small"
@@ -132,19 +146,19 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
               onClick={() => setExpanded(true)}
               type="button"
             >
-              Edytuj
+              {copy.edit}
             </button>
           </div>
         </div>
       ) : (
         <>
           {disabled && (
-            <p className="inline-hint">Ustawienia można zmieniać po zakończeniu sesji.</p>
+            <p className="inline-hint">{copy.settingsLockedHint}</p>
           )}
           <form className="settings-form" onSubmit={save}>
             <fieldset disabled={disabled || busy}>
               <label className="field">
-                <span>Adres serwera</span>
+                <span>{copy.serverAddress}</span>
                 <input
                   autoComplete="url"
                   placeholder="http://adguard.local:3000"
@@ -155,7 +169,7 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
               </label>
               <div className="field-row">
                 <label className="field">
-                  <span>Login</span>
+                  <span>{copy.username}</span>
                   <input
                     autoComplete="username"
                     onChange={(event) => setUsername(event.target.value)}
@@ -163,14 +177,14 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
                   />
                 </label>
                 <label className="field">
-                  <span>Hasło AdGuard</span>
+                  <span>{copy.adGuardPassword}</span>
                   <input
                     autoComplete="new-password"
                     onChange={(event) => {
                       setPassword(event.target.value)
                       if (event.target.value) setClearPassword(false)
                     }}
-                    placeholder={settings.adGuardPasswordConfigured ? 'Zapisane hasło' : 'Wpisz hasło'}
+                    placeholder={settings.adGuardPasswordConfigured ? copy.savedPassword : copy.enterPassword}
                     type="password"
                     value={password}
                   />
@@ -183,12 +197,12 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
                     onChange={(event) => setClearPassword(event.target.checked)}
                     type="checkbox"
                   />
-                  <span>Usuń zapisane hasło</span>
+                  <span>{copy.clearPassword}</span>
                 </label>
               )}
               <div className="field-row">
                 <label className="field">
-                  <span>Opóźnienie przerwania (sekundy)</span>
+                  <span>{copy.stopDelay}</span>
                   <input
                     min="0"
                     onChange={(event) => setDelay(event.target.value)}
@@ -198,7 +212,7 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
                   />
                 </label>
                 <label className="field">
-                  <span>Pytanie przed przerwaniem</span>
+                  <span>{copy.stopPrompt}</span>
                   <input
                     maxLength={200}
                     onChange={(event) => setPrompt(event.target.value)}
@@ -210,21 +224,21 @@ export function SettingsPanel({ settings, disabled, onSave, onTest }: SettingsPa
               <div className="settings-actions">
                 <button className="button button-secondary" onClick={testConnection} type="button">
                   <span className="button-symbol" aria-hidden="true">↗</span>
-                  Zapisz i testuj
+                  {copy.saveAndTest}
                 </button>
-                <button className="button button-primary" type="submit">Zapisz ustawienia</button>
+                <button className="button button-primary" type="submit">{copy.saveSettings}</button>
               </div>
             </fieldset>
           </form>
           <p className="security-note">
-            Hasło jest szyfrowane po stronie serwera i nie wraca do przeglądarki.
+            {copy.encryptedPasswordNote}
           </p>
         </>
       )}
-      {feedback && (
+      {(feedback || feedbackError !== null) && (
         <p className={`inline-feedback ${failed ? 'is-error' : ''}`} role="status">
           <span aria-hidden="true">{failed ? '!' : '✓'}</span>
-          {feedback}
+          {feedbackError !== null ? errorMessage(feedbackError, language) : feedback}
         </p>
       )}
     </section>

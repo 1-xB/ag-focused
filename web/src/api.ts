@@ -21,6 +21,7 @@ export interface SettingsUpdate {
 export interface ClientProfile {
   services: string[]
   customDomains: string[]
+  youtubeNoFeed: boolean
 }
 
 export interface Client {
@@ -32,6 +33,11 @@ export interface Client {
 export interface ClientList {
   clients: Client[]
   lastSynchronizedAt: string | null
+}
+
+export interface BlockedService {
+  id: string
+  name: string
 }
 
 export type SessionStatus =
@@ -61,6 +67,7 @@ export interface FocusSelection {
   clientName: string
   services: string[]
   customDomains: string[]
+  youtubeNoFeed: boolean
 }
 
 export class ApiError extends Error {
@@ -151,6 +158,10 @@ export const clientsApi = {
       method: 'PUT',
       body: JSON.stringify({ clientName, ...profile }),
     }),
+}
+
+export const servicesApi = {
+  list: () => request<BlockedService[]>('/api/services'),
 }
 
 export const focusApi = {

@@ -2,7 +2,7 @@
 
 **ag-focused** uruchamia czasowe sesje skupienia przez AdGuard Home. Podczas sesji blokuje wybrane usługi i domeny tylko dla wskazanych urządzeń, a po jej zakończeniu przywraca zmiany wykonane przez aplikację.
 
-**Wersja 0.1.0** · panel webowy · Docker Compose
+**Wersja 0.1.1** · panel webowy · Docker Compose
 
 ## Możliwości
 

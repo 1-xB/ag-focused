@@ -4,8 +4,11 @@ import {
   authApi,
   clientsApi,
   focusApi,
+  servicesApi,
   settingsApi,
+  type BlockedService,
   type Client,
+  type ClientProfile,
   type FocusSession,
   type FocusStatus,
   type Settings,
@@ -14,12 +17,33 @@ import {
 import { AuthScreen } from './components/AuthScreen'
 import { ClientCard } from './components/ClientCard'
 import { SettingsPanel } from './components/SettingsPanel'
+import { errorMessage, getCopy, type Language, type Theme } from './i18n'
 import './App.css'
 
 type Screen = 'checking' | 'setup' | 'login' | 'offline' | 'app'
 type DurationChoice = '25' | '60' | '120' | 'custom'
 
 const selectedClientsStorageKey = 'ag-focused.selected-clients'
+const languageStorageKey = 'ag-focused.language'
+const themeStorageKey = 'ag-focused.theme'
+
+function readLanguage(): Language {
+  try {
+    return window.localStorage.getItem(languageStorageKey) === 'en' ? 'en' : 'pl'
+  } catch (error) {
+    console.warn('Could not read language preference.', error)
+    return 'pl'
+  }
+}
+
+function readTheme(): Theme {
+  try {
+    return window.localStorage.getItem(themeStorageKey) === 'dark' ? 'dark' : 'light'
+  } catch (error) {
+    console.warn('Could not read theme preference.', error)
+    return 'light'
+  }
+}
 
 function readSelectedClientNames() {
   try {
@@ -52,17 +76,17 @@ function formatClock(milliseconds: number) {
   return [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':')
 }
 
-function formatDate(value: string | null) {
-  if (!value) return 'Jeszcze nie synchronizowano'
-  return new Intl.DateTimeFormat('pl-PL', {
+function formatDate(value: string | null, language: Language, fallback: string) {
+  if (!value) return fallback
+  return new Intl.DateTimeFormat(language === 'pl' ? 'pl-PL' : 'en-US', {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(value))
 }
 
-function Brand() {
+function Brand({ label }: { label: string }) {
   return (
-    <a className="brand" href="/" aria-label="ag-focused — strona główna">
+    <a className="brand" href="/" aria-label={label}>
       <span className="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 32 32" fill="none">
           <path d="M7 23.5 15.8 7l9.1 16.5H7Z" />
@@ -74,10 +98,54 @@ function Brand() {
   )
 }
 
+function Preferences({
+  language,
+  theme,
+  copy,
+  onLanguageChange,
+  onThemeChange,
+}: {
+  language: Language
+  theme: Theme
+  copy: ReturnType<typeof getCopy>
+  onLanguageChange: (language: Language) => void
+  onThemeChange: (theme: Theme) => void
+}) {
+  return (
+    <div className="display-preferences">
+      <label>
+        <span>{copy.language}</span>
+        <select
+          aria-label={copy.language}
+          onChange={(event) => onLanguageChange(event.target.value as Language)}
+          value={language}
+        >
+          <option value="pl">Polski</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <button
+        aria-label={theme === 'light' ? copy.useDarkTheme : copy.useLightTheme}
+        className="theme-toggle"
+        onClick={() => onThemeChange(theme === 'light' ? 'dark' : 'light')}
+        type="button"
+      >
+        {theme === 'light' ? copy.darkTheme : copy.lightTheme}
+      </button>
+    </div>
+  )
+}
+
 function App() {
+  const [language, setLanguage] = useState<Language>(readLanguage)
+  const [theme, setTheme] = useState<Theme>(readTheme)
+  const copy = getCopy(language)
   const [screen, setScreen] = useState<Screen>('checking')
   const [settings, setSettings] = useState<Settings | null>(null)
   const [clients, setClients] = useState<Client[]>([])
+  const [catalog, setCatalog] = useState<BlockedService[]>([])
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const [catalogError, setCatalogError] = useState<unknown | null>(null)
   const [lastSynchronizedAt, setLastSynchronizedAt] = useState<string | null>(null)
   const [session, setSession] = useState<FocusSession | null>(null)
   const [selectedNames, setSelectedNames] = useState<Set<string>>(readSelectedClientNames)
@@ -86,19 +154,39 @@ function App() {
   const [now, setNow] = useState(0)
   const [busy, setBusy] = useState(false)
   const [clientBusy, setClientBusy] = useState(false)
-  const [clientError, setClientError] = useState<string | null>(null)
-  const [authError, setAuthError] = useState<string | null>(null)
-  const [globalError, setGlobalError] = useState<string | null>(null)
+  const [clientError, setClientError] = useState<unknown | null>(null)
+  const [authError, setAuthError] = useState<unknown | null>(null)
+  const [globalError, setGlobalError] = useState<unknown | null>(null)
+
+  useEffect(() => {
+    document.documentElement.lang = language
+    try {
+      window.localStorage.setItem(languageStorageKey, language)
+    } catch (error) {
+      console.warn('Could not save language preference.', error)
+    }
+  }, [language])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try {
+      window.localStorage.setItem(themeStorageKey, theme)
+    } catch (error) {
+      console.warn('Could not save theme preference.', error)
+    }
+  }, [theme])
 
   const loadDashboard = useCallback(async () => {
     const loadedSettings = await settingsApi.get()
     setSettings(loadedSettings)
     setScreen('app')
     setGlobalError(null)
+    setCatalogLoading(true)
 
-    const [clientResult, statusResult] = await Promise.allSettled([
+    const [clientResult, statusResult, catalogResult] = await Promise.allSettled([
       clientsApi.list(),
       focusApi.status(),
+      servicesApi.list(),
     ])
     if (clientResult.status === 'fulfilled') {
       setClients(clientResult.value.clients)
@@ -108,15 +196,22 @@ function App() {
       setLastSynchronizedAt(clientResult.value.lastSynchronizedAt)
       setClientError(null)
     } else {
-      setClientError(errorMessage(clientResult.reason))
+      setClientError(clientResult.reason)
     }
 
     if (statusResult.status === 'fulfilled') {
       setSession(statusResult.value.session)
       setNow(Date.now())
     } else {
-      setGlobalError(errorMessage(statusResult.reason))
+      setGlobalError(statusResult.reason)
     }
+    if (catalogResult.status === 'fulfilled') {
+      setCatalog(catalogResult.value)
+      setCatalogError(null)
+    } else {
+      setCatalogError(catalogResult.reason)
+    }
+    setCatalogLoading(false)
   }, [])
 
   const initialize = useCallback(async () => {
@@ -134,12 +229,12 @@ function App() {
           setScreen('login')
         } else {
           setScreen('offline')
-          setGlobalError(errorMessage(error))
+          setGlobalError(error)
         }
       }
     } catch (error) {
       setScreen('offline')
-      setGlobalError(errorMessage(error))
+      setGlobalError(error)
     }
   }, [loadDashboard])
 
@@ -175,7 +270,7 @@ function App() {
           if (error instanceof ApiError && error.status === 401) {
             setScreen('login')
           } else {
-            setGlobalError(errorMessage(error))
+            setGlobalError(error)
           }
         })
     }, 5000)
@@ -190,7 +285,8 @@ function App() {
     durationChoice === 'custom' ? Number(customMinutes) : Number(durationChoice)
   const validDuration = Number.isInteger(durationMinutes) && durationMinutes > 0
   const serviceCount = selectedClients.reduce(
-    (total, client) => total + client.profile.services.length,
+    (total, client) =>
+      total + client.profile.services.length + Number(client.profile.youtubeNoFeed),
     0,
   )
   const domainCount = selectedClients.reduce(
@@ -206,7 +302,7 @@ function App() {
       await authApi.login(password)
       await loadDashboard()
     } catch (error) {
-      setAuthError(errorMessage(error))
+      setAuthError(error)
     } finally {
       setBusy(false)
     }
@@ -221,9 +317,21 @@ function App() {
       setLastSynchronizedAt(result.lastSynchronizedAt)
       setSelectedNames((previous) => retainKnownClientNames(previous, result.clients))
     } catch (error) {
-      setClientError(errorMessage(error))
+      setClientError(error)
     } finally {
       setClientBusy(false)
+    }
+  }
+
+  async function refreshServiceCatalog() {
+    setCatalogLoading(true)
+    setCatalogError(null)
+    try {
+      setCatalog(await servicesApi.list())
+    } catch (error) {
+      setCatalogError(error)
+    } finally {
+      setCatalogLoading(false)
     }
   }
 
@@ -233,7 +341,7 @@ function App() {
       setSession(status.session)
       setGlobalError(null)
     } catch (error) {
-      setGlobalError(errorMessage(error))
+      setGlobalError(error)
     }
   }
 
@@ -247,12 +355,13 @@ function App() {
           clientName: client.name,
           services: client.profile.services,
           customDomains: client.profile.customDomains,
+          youtubeNoFeed: client.profile.youtubeNoFeed,
         })),
       )
       setSession(started.session)
       setNow(Date.now())
     } catch (error) {
-      setGlobalError(errorMessage(error))
+      setGlobalError(error)
     } finally {
       setBusy(false)
     }
@@ -266,7 +375,7 @@ function App() {
       setSession(result.session)
       setNow(Date.now())
     } catch (error) {
-      setGlobalError(errorMessage(error))
+      setGlobalError(error)
       await refreshStatus()
     } finally {
       setBusy(false)
@@ -280,7 +389,7 @@ function App() {
       await focusApi.confirmStop()
       setSession(null)
     } catch (error) {
-      setGlobalError(errorMessage(error))
+      setGlobalError(error)
       await refreshStatus()
     } finally {
       setBusy(false)
@@ -293,10 +402,7 @@ function App() {
     return saved
   }
 
-  async function saveProfile(
-    clientName: string,
-    profile: { services: string[]; customDomains: string[] },
-  ) {
+  async function saveProfile(clientName: string, profile: ClientProfile) {
     const saved = await clientsApi.saveProfile(clientName, profile)
     setClients((current) => current.map((client) =>
       client.name === clientName ? { ...client, profile: saved } : client,
@@ -312,7 +418,7 @@ function App() {
       setClients([])
       setScreen('login')
     } catch (error) {
-      setGlobalError(errorMessage(error))
+      setGlobalError(error)
     } finally {
       setBusy(false)
     }
@@ -322,7 +428,7 @@ function App() {
     return (
       <main className="checking-screen">
         <span className="loader" />
-        <p>Łączenie z ag-focused…</p>
+        <p>{copy.appLoading}</p>
       </main>
     )
   }
@@ -330,11 +436,11 @@ function App() {
   if (screen === 'offline') {
     return (
       <main className="checking-screen">
-        <Brand />
+        <Brand label={copy.brandHome} />
         <div className="offline-card">
-          <span className="eyebrow">BRAK POŁĄCZENIA</span>
-          <h1>Nie udało się połączyć z panelem.</h1>
-          <p>{globalError}</p>
+          <span className="eyebrow">{copy.offlineEyebrow}</span>
+          <h1>{copy.offlineTitle}</h1>
+          <p>{globalError ? errorMessage(globalError, language) : ''}</p>
           <button
             className="button button-primary"
             onClick={() => {
@@ -344,7 +450,7 @@ function App() {
             }}
             type="button"
           >
-            Spróbuj ponownie
+            {copy.retry}
           </button>
         </div>
       </main>
@@ -355,9 +461,14 @@ function App() {
     return (
       <AuthScreen
         busy={busy}
-        error={authError}
+        error={authError === null ? null : errorMessage(authError, language)}
+        copy={copy}
+        language={language}
         mode={screen}
+        onLanguageChange={setLanguage}
+        onThemeChange={setTheme}
         onSubmit={authenticate}
+        theme={theme}
       />
     )
   }
@@ -384,15 +495,22 @@ function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <Brand />
+        <Brand label={copy.brandHome} />
         <div className="topbar-right">
           <span className="connection-indicator">
             <span className="connection-dot" />
-            Panel lokalny
+            {copy.localPanel}
           </span>
+          <Preferences
+            copy={copy}
+            language={language}
+            onLanguageChange={setLanguage}
+            onThemeChange={setTheme}
+            theme={theme}
+          />
           <button className="logout-button" disabled={busy} onClick={() => void logout()} type="button">
             <span aria-hidden="true">↗</span>
-            Wyloguj
+            {copy.logout}
           </button>
         </div>
       </header>
@@ -400,24 +518,24 @@ function App() {
       <main className="dashboard">
         <section className="welcome-row">
           <div>
-            <span className="eyebrow">TWOJA PRZESTRZEŃ SKUPIENIA</span>
-            <h1>Więcej uwagi.<br className="desktop-break" /> Mniej rozproszeń.</h1>
-            <p>Wybierz urządzenia i zacznij sesję na własnych zasadach.</p>
+            <span className="eyebrow">{copy.welcomeEyebrow}</span>
+            <h1>{copy.welcomeTitle}<br className="desktop-break" /> {copy.welcomeTitleSecond}</h1>
+            <p>{copy.welcomeDescription}</p>
           </div>
           <div className="today-card">
             <span className="today-icon" aria-hidden="true">◷</span>
             <div>
-              <span className="today-label">ADGUARD HOME</span>
-              <strong>{settings?.adGuardUrl ? 'Konfiguracja zapisana' : 'Wymaga konfiguracji'}</strong>
+              <span className="today-label">{copy.adGuard}</span>
+              <strong>{settings?.adGuardUrl ? copy.settingsSaved : copy.settingsRequired}</strong>
             </div>
           </div>
         </section>
 
-        {globalError && (
+        {globalError !== null && (
           <div className="notice notice-error global-notice" role="alert">
             <span aria-hidden="true">!</span>
-            <p>{globalError}</p>
-            <button aria-label="Zamknij komunikat" onClick={() => setGlobalError(null)} type="button">×</button>
+            <p>{errorMessage(globalError, language)}</p>
+            <button aria-label={copy.closeNotice} onClick={() => setGlobalError(null)} type="button">×</button>
           </div>
         )}
 
@@ -429,18 +547,18 @@ function App() {
                   <div className="session-live">
                     <span className={`session-dot ${session.status === 'restoring' ? 'dot-warning' : ''}`} />
                     {session.status === 'restoring'
-                      ? 'Przywracanie blokad'
+                      ? copy.restoring
                       : session.status === 'starting'
-                        ? 'Uruchamianie sesji'
-                        : 'Sesja w toku'}
+                        ? copy.startingSession
+                        : copy.sessionActive}
                   </div>
                   <span className="session-started">
-                    Start {new Intl.DateTimeFormat('pl-PL', { timeStyle: 'short' }).format(new Date(session.startedAt))}
+                    {copy.startedAt} {new Intl.DateTimeFormat(language === 'pl' ? 'pl-PL' : 'en-US', { timeStyle: 'short' }).format(new Date(session.startedAt))}
                   </span>
                 </div>
                 <div className="session-main">
                   <div>
-                    <span className="eyebrow">POZOSTAŁO CZASU</span>
+                    <span className="eyebrow">{copy.timeRemaining}</span>
                     <div className="timer-value" aria-live="polite">
                       {session.status === 'restoring'
                         ? '— — : — — : — —'
@@ -448,8 +566,8 @@ function App() {
                     </div>
                     <p className="session-end-time">
                       {remainingMs <= 0 && session.status === 'active'
-                        ? 'Czas minął. Serwer kończy sesję.'
-                        : `Koniec ${new Intl.DateTimeFormat('pl-PL', { timeStyle: 'short' }).format(new Date(session.endsAt))}`}
+                        ? copy.timeExpired
+                        : `${copy.endsAt} ${new Intl.DateTimeFormat(language === 'pl' ? 'pl-PL' : 'en-US', { timeStyle: 'short' }).format(new Date(session.endsAt))}`}
                     </p>
                   </div>
                   <div className="timer-orbit" aria-hidden="true">
@@ -470,7 +588,7 @@ function App() {
                   <span style={{ width: `${progress}%` }} />
                 </div>
                 <div className="session-devices">
-                  <span>W skupieniu</span>
+                  <span>{copy.focusedDevices}</span>
                   {session.clientNames.map((name) => (
                     <span className="device-chip" key={name}>{name}</span>
                   ))}
@@ -487,8 +605,8 @@ function App() {
                         <strong>{settings?.unlockPromptText}</strong>
                         <p>
                           {confirmRemainingMs > 0
-                            ? `Potwierdzenie będzie dostępne za ${formatClock(confirmRemainingMs)}.`
-                            : 'Możesz teraz potwierdzić zakończenie sesji.'}
+                            ? copy.confirmationAvailableIn.replace('{time}', formatClock(confirmRemainingMs))
+                            : copy.confirmationAvailableNow}
                         </p>
                       </div>
                       <div className="stop-actions">
@@ -498,7 +616,7 @@ function App() {
                           onClick={() => void withSessionAction(focusApi.cancelStop)}
                           type="button"
                         >
-                          Wróć do skupienia
+                          {copy.returnToFocus}
                         </button>
                         <button
                           className="button button-danger"
@@ -506,20 +624,20 @@ function App() {
                           onClick={() => void confirmStop()}
                           type="button"
                         >
-                          Zakończ sesję
+                          {copy.endSession}
                         </button>
                       </div>
                     </div>
                   ) : (
                     <div className="session-footer">
-                      <span>Przerwanie wymaga krótkiego potwierdzenia.</span>
+                      <span>{copy.stopNotice}</span>
                       <button
                         className="button button-quiet"
                         disabled={busy}
                         onClick={() => void withSessionAction(focusApi.requestStop)}
                         type="button"
                       >
-                        Poproś o zakończenie
+                        {copy.requestStop}
                       </button>
                     </div>
                   )
@@ -529,12 +647,12 @@ function App() {
               <section className="panel start-panel">
                 <div className="section-heading start-heading">
                   <div>
-                    <span className="eyebrow">NOWA SESJA</span>
-                    <h2>Ustaw swój rytm</h2>
+                    <span className="eyebrow">{copy.newSession}</span>
+                    <h2>{copy.setYourRhythm}</h2>
                   </div>
                   <span className="sparkle" aria-hidden="true">✳</span>
                 </div>
-                <div className="duration-picker" role="group" aria-label="Czas sesji">
+                <div className="duration-picker" role="group" aria-label={copy.duration}>
                   {(['25', '60', '120', 'custom'] as const).map((choice) => (
                     <button
                       aria-pressed={durationChoice === choice}
@@ -543,13 +661,13 @@ function App() {
                       onClick={() => setDurationChoice(choice)}
                       type="button"
                     >
-                      {choice === 'custom' ? 'Własny' : `${choice} min`}
+                      {choice === 'custom' ? copy.custom : `${choice} min`}
                     </button>
                   ))}
                 </div>
                 {durationChoice === 'custom' && (
                   <label className="custom-duration field">
-                    <span>Własny czas (minuty)</span>
+                    <span>{copy.customMinutes}</span>
                     <input
                       min="1"
                       onChange={(event) => setCustomMinutes(event.target.value)}
@@ -561,12 +679,12 @@ function App() {
                 <div className="focus-summary">
                   <div className="summary-item">
                     <span className="summary-icon" aria-hidden="true">⌘</span>
-                    <div><strong>{selectedClients.length}</strong><small>urządzeń</small></div>
+                    <div><strong>{selectedClients.length}</strong><small>{copy.devices}</small></div>
                   </div>
                   <div className="summary-divider" />
                   <div className="summary-item">
                     <span className="summary-icon" aria-hidden="true">◈</span>
-                    <div><strong>{serviceCount + domainCount}</strong><small>blokad</small></div>
+                    <div><strong>{serviceCount + domainCount}</strong><small>{copy.restrictions}</small></div>
                   </div>
                   <button
                     className="button button-primary start-button"
@@ -574,16 +692,16 @@ function App() {
                     onClick={() => void startSession()}
                     type="button"
                   >
-                    {busy ? 'Uruchamianie…' : 'Rozpocznij skupienie'}
+                    {busy ? copy.starting : copy.startFocus}
                     {!busy && <span aria-hidden="true">→</span>}
                   </button>
                 </div>
                 {!settings?.adGuardUrl || !settings.adGuardPasswordConfigured ? (
                   <p className="inline-hint">
-                    Skonfiguruj adres, login i hasło AdGuard Home, aby uruchomić sesję.
+                    {copy.configureAdGuardHint}
                   </p>
                 ) : selectedClients.length === 0 ? (
-                  <p className="inline-hint">Wybierz przynajmniej jedno urządzenie poniżej.</p>
+                  <p className="inline-hint">{copy.chooseDeviceHint}</p>
                 ) : null}
               </section>
             )}
@@ -591,34 +709,34 @@ function App() {
             <section className="panel devices-panel">
               <div className="section-heading devices-heading">
                 <div>
-                  <span className="eyebrow">TWOJE URZĄDZENIA</span>
-                  <h2>Wybierz, gdzie się skupić</h2>
+                  <span className="eyebrow">{copy.yourDevices}</span>
+                  <h2>{copy.chooseWhere}</h2>
                 </div>
                 <button
                   className="icon-button"
                   disabled={clientBusy}
                   onClick={() => void refreshClients()}
-                  title="Odśwież listę klientów"
+                  title={copy.refreshClients}
                   type="button"
                 >
                   <span aria-hidden="true">{clientBusy ? '…' : '↻'}</span>
                 </button>
               </div>
-              <p className="sync-label">Ostatnia synchronizacja: {formatDate(lastSynchronizedAt)}</p>
-              {clientError && (
+              <p className="sync-label">{copy.lastSync}: {formatDate(lastSynchronizedAt, language, copy.neverSynced)}</p>
+              {clientError !== null && (
                 <div className="notice notice-warning" role="status">
                   <span aria-hidden="true">!</span>
-                  <p>{clientError}</p>
-                  <button onClick={() => void refreshClients()} type="button">Spróbuj ponownie</button>
+                  <p>{errorMessage(clientError, language)}</p>
+                  <button onClick={() => void refreshClients()} type="button">{copy.retry}</button>
                 </div>
               )}
               {clients.length === 0 && !clientError ? (
                 <div className="empty-devices">
                   <span aria-hidden="true">⌁</span>
-                  <strong>Brak trwałych klientów</strong>
-                  <p>Dodaj urządzenia jako Persistent Clients w AdGuard Home, a potem odśwież listę.</p>
+                  <strong>{copy.noPersistentClients}</strong>
+                  <p>{copy.addPersistentClients}</p>
                   <button className="button button-secondary" onClick={() => void refreshClients()} type="button">
-                    Odśwież klientów
+                    {copy.refreshClients}
                   </button>
                 </div>
               ) : (
@@ -626,8 +744,14 @@ function App() {
                   {clients.map((client) => (
                     <ClientCard
                       client={client}
+                      catalog={catalog}
+                      catalogError={catalogError}
+                      catalogLoading={catalogLoading}
+                      copy={copy}
                       key={`${client.name}:${JSON.stringify(client.profile)}`}
+                      language={language}
                       onSave={saveProfile}
+                      onRefreshCatalog={() => void refreshServiceCatalog()}
                       onSelect={(name, selected) => setSelectedNames((previous) => {
                         const next = new Set(previous)
                         if (selected) next.add(name)
@@ -648,6 +772,8 @@ function App() {
             {settings ? (
               <SettingsPanel
                 disabled={Boolean(session)}
+                copy={copy}
+                language={language}
                 onSave={saveSettings}
                 onTest={() => settingsApi.testAdGuard()}
                 settings={settings}
@@ -655,33 +781,29 @@ function App() {
             ) : (
               <section className="panel settings-placeholder">
                 <span className="loader" />
-                <p>Wczytywanie ustawień…</p>
+                <p>{copy.appLoading}</p>
               </section>
             )}
             <section className="tip-card">
               <span className="tip-mark" aria-hidden="true">✳</span>
               <div>
-                <span className="eyebrow">MAŁA PODPOWIEDŹ</span>
-                <p>Blokady DNS mogą zacząć działać po wygaśnięciu pamięci podręcznej urządzenia.</p>
+                <span className="eyebrow">{copy.tipEyebrow}</span>
+                <p>{copy.tip}</p>
               </div>
             </section>
             <div className="privacy-caption">
               <span aria-hidden="true">♧</span>
-              Zmiany dotyczą tylko wybranych urządzeń.
+              {copy.privacy}
             </div>
           </aside>
         </div>
       </main>
       <footer className="app-footer">
-        <Brand />
-        <span>Spokojna głowa, jeden krok naraz.</span>
+        <Brand label={copy.brandHome} />
+        <span>{copy.footerTagline}</span>
       </footer>
     </div>
   )
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Wystąpił nieoczekiwany błąd.'
 }
 
 export default App
