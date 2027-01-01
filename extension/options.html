@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Konfiguracja rozszerzenia ag-focused</title>
+  </head>
+  <body>
+    <main class="settings-card">
+      <a class="brand" href="#" aria-label="ag-focused">ag-focused</a>
+      <p class="eyebrow">ROZSZERZENIE YOUTUBE · 0.2</p>
+      <h1>Połącz z ag-focused</h1>
+      <p class="intro">
+        Wklej adres serwera i token tylko do odczytu wygenerowany dla jednego klienta.
+        Token określa, którego urządzenia dotyczą sesje.
+      </p>
+
+      <form id="pairing-form">
+        <label>
+          <span>Adres serwera</span>
+          <input
+            autocomplete="url"
+            id="server-url"
+            placeholder="http://192.168.0.123:8080"
+            required
+            type="url"
+          />
+        </label>
+        <label>
+          <span>Nazwa klienta <small>(etykieta lokalna)</small></span>
+          <input
+            autocomplete="off"
+            id="client-name"
+            maxlength="128"
+            placeholder="Mój komputer"
+            required
+          />
+          <small>To tylko opis w rozszerzeniu. Zakres dostępu ustala token.</small>
+        </label>
+        <label>
+          <span>Token rozszerzenia</span>
+          <input
+            autocomplete="off"
+            id="extension-token"
+            required
+            spellcheck="false"
+            type="password"
+          />
+          <small>Nie wklejaj tutaj hasła administratora ani hasła AdGuard Home.</small>
+        </label>
+        <div class="actions">
+          <button class="primary-button" id="pair-button" type="submit">
+            Sprawdź token i zapisz
+          </button>
+          <button class="secondary-button" id="remove-button" type="button">
+            Usuń parowanie
+          </button>
+        </div>
+      </form>
+
+      <p class="feedback" id="feedback" role="status" aria-live="polite"></p>
+      <p class="security-note">
+        Rozszerzenie poprosi o dostęp tylko do podanego adresu serwera. Przy HTTP token
+        przesyłany jest bez szyfrowania — używaj zaufanej sieci lub VPN; poza nią zalecane
+        jest HTTPS.
+      </p>
+    </main>
+    <script type="module" src="/src/options.ts"></script>
+  </body>
+</html>

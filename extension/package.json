@@ -1,0 +1,18 @@
+{
+  "name": "ag-focused-extension",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --mode chromium",
+    "build:chromium": "vite build --mode chromium && node scripts/copy-manifest.mjs chromium",
+    "build:firefox": "vite build --mode firefox && node scripts/copy-manifest.mjs firefox",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "npm run typecheck && npm run build:chromium && npm run build:firefox"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
+  }
+}
